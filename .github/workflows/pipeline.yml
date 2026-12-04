@@ -160,14 +160,18 @@ jobs:
 
   # Self-chaining: GitHub's cron scheduler delivers our :07/:37 slots only
   # every 3-5 HOURS in practice (free-tier deprioritization, observed
-  # 2026-10-15/16). Each run therefore dispatches the next one itself shortly
-  # after finishing — cadence ≈ one pipeline duration, the physical floor for
-  # a full ingest+AI cycle. The cron slots remain as restart-insurance.
+  # 2026-10-15/16). Each run therefore dispatches the next one itself after a
+  # deliberate gap (see `sleep` below) — the cron slots remain restart-insurance.
+  # Cadence is now egress-bounded (~10-min gap), NOT "as fast as a cycle runs":
+  # near-continuous chaining was ~4.3 GB/mo of Supabase egress by itself.
   chain:
     needs: refresh
     if: ${{ always() && needs.refresh.result != 'cancelled' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 20 min > the 10-min sleep + up to ~2.5 min of dispatch retries, so the
+    # chainer is never killed mid-dispatch (a killed chainer strands the chain
+    # on the unreliable cron and stops the news).
+    timeout-minutes: 20
     # Only one live chainer: a newer run's chainer replaces a sleeping one.
     concurrency:
       group: pipeline-chain
@@ -203,7 +207,13 @@ jobs:
               exit 0
             fi
           fi
-          sleep 15
+          # Inter-run gap. Was 15s (effectively continuous, ~160 runs/day ≈
+          # ~4.3 GB/mo Supabase egress — the bulk of the free-tier bill BEFORE
+          # any users, and the cause of the repeat suspensions, 2026-11-27).
+          # 10 min drops it to ~95 runs/day ≈ ~2.6 GB/mo. News RSS updates every
+          # few minutes at most, so a ~10-min floor costs little freshness
+          # (breaking pushes still ride each run, within ~10 min of ingest).
+          sleep 600
           # Retry the dispatch: a single GitHub API i/o timeout broke the
           # chain for 12h on 2026-10-17. --ref main also skips the
           # default-branch lookup that timed out.

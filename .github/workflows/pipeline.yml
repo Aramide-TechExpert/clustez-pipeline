@@ -45,6 +45,16 @@ jobs:
       # is public and issue bodies describe internal state (owner 2026-10-20).
       ALERT_REPO: Aramide-TechExpert/Cluster
     steps:
+      # Warm-ping: keep the Vercel API function from going cold so the app's
+      # first read isn't slow. Hits the trivial /api/health (NO database, ZERO
+      # Supabase egress, a few ms CPU) directly on Vercel — best-effort, never
+      # fails the run. Runs once per ~10-min pipeline cycle, so it stays far
+      # inside Hobby limits (nothing like the ingest cron that spiked CPU).
+      - name: Warm the API (keep Vercel hot)
+        run: |
+          curl -fsS --max-time 20 https://clustez-mu.vercel.app/api/health >/dev/null 2>&1 \
+            && echo "warm-ping ok" || echo "warm-ping skipped (non-fatal)"
+
       - name: Check out private Cluster repo
         uses: actions/checkout@v4
         with:

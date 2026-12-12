@@ -143,9 +143,10 @@ jobs:
           fi
 
       # Channel health: the pipeline prints PUSH_CHANNEL_SILENT when a push
-      # channel (digest/watchlist/top/happening/breaking) sent nothing to
-      # anyone for 48h — quiet news never lasts that long across all users,
-      # so this separates "calm day" from "silently broken channel".
+      # channel (fresh/breaking) sent nothing to anyone for 48h — quiet news
+      # never lasts that long across all users, so this separates "calm day"
+      # from "silently broken channel". (The fresh channel collapsed its old
+      # digest/watchlist/top/happening fan-out into one — owner 2026-12-12 v3.)
       - name: Push channel health
         if: always()
         run: |

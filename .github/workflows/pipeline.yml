@@ -112,9 +112,9 @@ jobs:
             gh issue close "$n" -R $ALERT_REPO -c "Recovered: run #${{ github.run_number }} green on main." || true
           done
 
-      # Delivery watchdog: the pipeline prints PUSH_DELIVERY_STALLED when FCM
-      # sends succeed but the app's receipts (/api/push/receipt) stop — a
-      # display/transport failure the server can't otherwise see.
+      # Delivery watchdog: the pipeline prints PUSH_DELIVERY_STALLED when an
+      # accepted send has had no Notification Service Extension receipt for
+      # 90 minutes. The owner alert uses a separate direct FCM path.
       - name: Push delivery watchdog
         if: always()
         run: |
@@ -123,12 +123,12 @@ jobs:
             if [ "$open" = "0" ]; then
               gh issue create -R $ALERT_REPO \
                 --title "📵 Push delivery stalled" \
-                --body "FCM accepts every send but the device has posted no delivery receipts for 90+ minutes. Check the app / NSE / APNs path. Auto-closes when receipts resume." || true
-              node _ops/scripts/ops-alert.mjs "Push delivery stalled" "The server is sending but your device stopped acknowledging pushes. If THIS alert arrived, transport is alive - check the app." || true
+                --body "An accepted push has had no device receipt for 90+ minutes. The owner alert is sent by a separate direct FCM path and does not prove the story push or receipt extension worked. Check the iOS app / NSE / APNs path. Auto-closes when the 90-minute outstanding gap clears." || true
+              node _ops/scripts/ops-alert.mjs "Push delivery stalled" "An accepted story push has had no device receipt for 90+ minutes. This separate owner alert does not confirm story delivery or the receipt extension. Check the iOS app / NSE / APNs path." || true
             fi
           else
             for n in $(gh issue list -R $ALERT_REPO --state open --search "Push delivery stalled in:title" --json number --jq '.[].number' 2>/dev/null); do
-              gh issue close "$n" -R $ALERT_REPO -c "Receipts flowing again (run #${{ github.run_number }})." || true
+              gh issue close "$n" -R $ALERT_REPO -c "No 90-minute unacknowledged delivery gap remains (run #${{ github.run_number }})." || true
             done
           fi
 

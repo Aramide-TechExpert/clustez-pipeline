@@ -122,6 +122,27 @@ jobs:
             gh issue close "$n" -R $ALERT_REPO -c "Recovered: run #${{ github.run_number }} green on main." || true
           done
 
+      # Push-step errors are operational failures, not code-deploy failures:
+      # alert once and fail this run without invoking the last-good fallback.
+      - name: Fresh push failure
+        if: always()
+        run: |
+          if grep -q "^PUSH_FRESH_FAILED:" pipeline.log 2>/dev/null; then
+            detail=$(grep -m1 "^PUSH_FRESH_FAILED:" pipeline.log | cut -c1-260)
+            open=$(gh issue list -R $ALERT_REPO --state open --search "Fresh push failed in:title" --json number --jq 'length' || echo 1)
+            if [ "$open" = "0" ]; then
+              gh issue create -R $ALERT_REPO \
+                --title "📨 Fresh push failed" \
+                --body "Fresh notification delivery failed in pipeline run #${{ github.run_number }} after retries. $detail. Check the next cycle for recovery." || true
+              node _ops/scripts/ops-alert.mjs "Fresh push failed" "Story notification delivery failed after retries. Inspect pipeline run #${{ github.run_number }} for the failure reason." || true
+            fi
+            exit 1
+          else
+            for n in $(gh issue list -R $ALERT_REPO --state open --search "Fresh push failed in:title" --json number --jq '.[].number' 2>/dev/null); do
+              gh issue close "$n" -R $ALERT_REPO -c "Fresh push recovered in run #${{ github.run_number }}." || true
+            done
+          fi
+
       # Delivery watchdog: the pipeline prints PUSH_DELIVERY_STALLED when an
       # accepted send has had no Notification Service Extension receipt for
       # 90 minutes. The owner alert uses a separate direct FCM path.

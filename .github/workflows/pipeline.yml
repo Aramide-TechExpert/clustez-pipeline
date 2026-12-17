@@ -8,8 +8,10 @@
 #   1. A crashed run falls back to the LAST_GOOD_SHA repo variable and re-runs
 #      on the last code that worked — broken deploys degrade, never outage.
 #   2. The chain survives failed runs (3-strike stop guards against loops).
-#   3. Degraded/halted states open a GitHub issue (dedup lock + record) and
-#      push an ops alert to the owner's phone (scripts/ops-alert.mjs).
+#   3. Degraded/halted states open a GitHub issue (dedup lock + record);
+#      GitHub emails it to the owner. Ops alerts NEVER go out as app push
+#      notifications, not even to the owner (owner 2026-12-17: technical
+#      alerts must not reach the user's end).
 name: pipeline
 
 on:
@@ -39,7 +41,6 @@ jobs:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       # Native push (FCM HTTP v1) for the push-breaking / push-fresh steps.
       FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      ALERT_USER_ID: ${{ secrets.ALERT_USER_ID }}
       GH_TOKEN: ${{ secrets.CLUSTER_TOKEN }}
       # Incident issues live in the PRIVATE backend repo — this pipeline repo
       # is public and issue bodies describe internal state (owner 2026-10-20).
@@ -111,7 +112,6 @@ jobs:
             gh issue create -R $ALERT_REPO \
               --title "⚠️ Pipeline degraded: main is broken, running last-good ${{ vars.LAST_GOOD_SHA }}" \
               --body "Run #${{ github.run_number }}: \`main\` crashed; the cycle re-ran successfully on LAST_GOOD_SHA. News and pushes keep flowing on the old code until main is fixed. This issue auto-closes when a run goes green on main." || true
-            node _ops/scripts/ops-alert.mjs "Pipeline degraded" "Latest code is failing — news keeps flowing on the last good version. Fix main when you can." || true
           fi
 
       - name: Record last-good commit + close alert issues
@@ -134,7 +134,6 @@ jobs:
               gh issue create -R $ALERT_REPO \
                 --title "📨 Fresh push failed" \
                 --body "Fresh notification delivery failed in pipeline run #${{ github.run_number }} after retries. $detail. Check the next cycle for recovery." || true
-              node _ops/scripts/ops-alert.mjs "Fresh push failed" "Story notification delivery failed after retries. Inspect pipeline run #${{ github.run_number }} for the failure reason." || true
             fi
             exit 1
           else
@@ -143,9 +142,9 @@ jobs:
             done
           fi
 
-      # Delivery watchdog: the pipeline prints PUSH_DELIVERY_STALLED when an
-      # accepted send has had no Notification Service Extension receipt for
-      # 90 minutes. The owner alert uses a separate direct FCM path.
+      # Delivery watchdog: the pipeline prints PUSH_DELIVERY_STALLED when sends
+      # keep being accepted with no Notification Service Extension receipt for
+      # 3h+ across 4+ sends (rules: Cluster src/lib/jobs/push-watchdog.ts).
       - name: Push delivery watchdog
         if: always()
         run: |
@@ -154,12 +153,11 @@ jobs:
             if [ "$open" = "0" ]; then
               gh issue create -R $ALERT_REPO \
                 --title "📵 Push delivery stalled" \
-                --body "An accepted push has had no device receipt for 90+ minutes. The owner alert is sent by a separate direct FCM path and does not prove the story push or receipt extension worked. Check the iOS app / NSE / APNs path. Auto-closes when the 90-minute outstanding gap clears." || true
-              node _ops/scripts/ops-alert.mjs "Push delivery stalled" "An accepted story push has had no device receipt for 90+ minutes. This separate owner alert does not confirm story delivery or the receipt extension. Check the iOS app / NSE / APNs path." || true
+                --body "Story pushes keep being accepted by FCM but no device has sent a delivery receipt for 3h+ across 4+ sends (run #${{ github.run_number }}). Check the iOS app / Notification Service Extension / APNs path and the receipt relay. Auto-closes when a receipt arrives." || true
             fi
           else
             for n in $(gh issue list -R $ALERT_REPO --state open --search "Push delivery stalled in:title" --json number --jq '.[].number' 2>/dev/null); do
-              gh issue close "$n" -R $ALERT_REPO -c "No 90-minute unacknowledged delivery gap remains (run #${{ github.run_number }})." || true
+              gh issue close "$n" -R $ALERT_REPO -c "Device receipts are arriving again (run #${{ github.run_number }})." || true
             done
           fi
 
@@ -179,7 +177,6 @@ jobs:
               gh issue create -R $ALERT_REPO \
                 --title "🔇 Push channel silent" \
                 --body "$detail — a channel that quiet for 48h across all users is broken, not calm. Check gates/supply for it. Auto-closes when it sends again." || true
-              node _ops/scripts/ops-alert.mjs "Push channel silent" "$detail" || true
             fi
           else
             for n in $(gh issue list -R $ALERT_REPO --state open --search "Push channel silent in:title" --json number --jq '.[].number' 2>/dev/null); do
@@ -213,11 +210,9 @@ jobs:
       GH_TOKEN: ${{ secrets.CLUSTER_TOKEN }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      ALERT_USER_ID: ${{ secrets.ALERT_USER_ID }}
       ALERT_REPO: Aramide-TechExpert/Cluster
     steps:
-      - uses: actions/checkout@v4 # ops-alert script
+      - uses: actions/checkout@v4
 
       - name: Sleep, then dispatch the next run
         run: |
@@ -235,7 +230,6 @@ jobs:
                 gh issue create -R $ALERT_REPO \
                   --title "🚨 Pipeline halted: 3 consecutive failures" \
                   --body "Even the last-good rollback is failing — likely infra (Supabase/secrets/GitHub), not code. Chain stopped; cron slots keep retrying. This issue auto-closes when a run goes green." || true
-                node scripts/ops-alert.mjs "Pipeline HALTED" "News and alerts are down — 3 failed runs in a row, rollback included. Needs attention." || true
               fi
               exit 0
             fi

@@ -39,6 +39,12 @@ jobs:
       AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      # Extra AI endpoints (2026-12-20): Cloudflare Workers AI (clustering,
+      # briefings, embeddings) and OpenRouter free models. Optional — each
+      # provider without a key just drops out of the fallback chain.
+      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      CF_AI_API_TOKEN: ${{ secrets.CF_AI_API_TOKEN }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       # Native push (FCM HTTP v1) for the push-breaking / push-fresh steps.
       FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
       GH_TOKEN: ${{ secrets.CLUSTER_TOKEN }}

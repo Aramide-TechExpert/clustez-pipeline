@@ -94,13 +94,13 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL: skip
         run: npm ci --no-audit --no-fund
 
-      # Our own story-embedding model (~130 MB, open source) — downloaded
-      # once, then reused from the cache every run (2026-12-20).
+      # Own-engine fallback embedding model (open bge-m3, ~570 MB) — only
+      # downloaded if Workers AI fails, then reused from the cache (2026-12-20).
       - name: Cache embedding model
         uses: actions/cache@v4
         with:
           path: .cache/models
-          key: embed-model-paraphrase-multilingual-MiniLM-L12-v2-q8
+          key: embed-model-bge-m3-q8
 
       - name: Run pipeline
         id: run_main

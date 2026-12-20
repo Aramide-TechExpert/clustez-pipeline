@@ -45,6 +45,8 @@ jobs:
       CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
       CF_AI_API_TOKEN: ${{ secrets.CF_AI_API_TOKEN }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      # Where the embedding model is cached between runs (see the cache step).
+      TRANSFORMERS_CACHE: .cache/models
       # Native push (FCM HTTP v1) for the push-breaking / push-fresh steps.
       FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
       GH_TOKEN: ${{ secrets.CLUSTER_TOKEN }}
@@ -86,7 +88,19 @@ jobs:
 
       - name: Install deps (cache miss only)
         if: steps.modules.outputs.cache-hit != 'true'
+        # The story-embedding runtime ships its Linux CPU binaries in the
+        # package; skip its optional GPU (CUDA) download.
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
         run: npm ci --no-audit --no-fund
+
+      # Our own story-embedding model (~130 MB, open source) — downloaded
+      # once, then reused from the cache every run (2026-12-20).
+      - name: Cache embedding model
+        uses: actions/cache@v4
+        with:
+          path: .cache/models
+          key: embed-model-paraphrase-multilingual-MiniLM-L12-v2-q8
 
       - name: Run pipeline
         id: run_main

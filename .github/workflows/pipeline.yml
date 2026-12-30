@@ -143,7 +143,10 @@ jobs:
           done
 
       # Push-step errors are operational failures, not code-deploy failures:
-      # alert once and fail this run without invoking the last-good fallback.
+      # alert once, but do NOT fail the run. A failed job counts toward the
+      # chain's 3-strike stop, and one bad phone token (or a slow database)
+      # failing every run halted the self-chain from 2026-12-26 to 12-30 —
+      # news and pushes fell to one cycle every 4–8 hours (cron only).
       - name: Fresh push failure
         if: always()
         run: |
@@ -153,9 +156,9 @@ jobs:
             if [ "$open" = "0" ]; then
               gh issue create -R $ALERT_REPO \
                 --title "📨 Fresh push failed" \
-                --body "Fresh notification delivery failed in pipeline run #${{ github.run_number }} after retries. $detail. Check the next cycle for recovery." || true
+                --body "Fresh notification delivery failed in pipeline run #${{ github.run_number }} after retries. $detail. Check the next cycle for recovery, and Admin → Push for the reason." || true
             fi
-            exit 1
+            echo "::warning::$detail"
           else
             for n in $(gh issue list -R $ALERT_REPO --state open --search "Fresh push failed in:title" --json number --jq '.[].number' 2>/dev/null); do
               gh issue close "$n" -R $ALERT_REPO -c "Fresh push recovered in run #${{ github.run_number }}." || true

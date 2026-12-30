@@ -221,10 +221,11 @@ jobs:
     needs: refresh
     if: ${{ always() && needs.refresh.result != 'cancelled' }}
     runs-on: ubuntu-latest
-    # 20 min > the 10-min sleep + up to ~2.5 min of dispatch retries, so the
-    # chainer is never killed mid-dispatch (a killed chainer strands the chain
-    # on the unreliable cron and stops the news).
-    timeout-minutes: 20
+    # Longer than the longest allowed gap (CHAIN_GAP_SECONDS, capped at 3 h)
+    # + ~2.5 min of dispatch retries, so the chainer is never killed
+    # mid-dispatch (a killed chainer strands the chain on the unreliable cron
+    # and stops the news).
+    timeout-minutes: 190
     # Only one live chainer: a newer run's chainer replaces a sleeping one.
     concurrency:
       group: pipeline-chain
@@ -263,7 +264,15 @@ jobs:
           # 10 min drops it to ~95 runs/day ≈ ~2.6 GB/mo. News RSS updates every
           # few minutes at most, so a ~10-min floor costs little freshness
           # (breaking pushes still ride each run, within ~10 min of ingest).
-          sleep 600
+          # Gap is the repo variable CHAIN_GAP_SECONDS (default 600 = 10 min,
+          # capped at 3 h). Raise it to save Supabase egress when the monthly
+          # allowance runs low (2026-12-30: 4.77/5 GB with 5 days to the reset):
+          #   gh variable set CHAIN_GAP_SECONDS --body 7200 -R <this repo>
+          gap="${{ vars.CHAIN_GAP_SECONDS }}"
+          case "$gap" in ''|*[!0-9]*) gap=600 ;; esac
+          [ "$gap" -gt 10800 ] && gap=10800
+          echo "sleeping $gap s before the next run"
+          sleep "$gap"
           # Retry the dispatch: a single GitHub API i/o timeout broke the
           # chain for 12h on 2026-10-17. --ref main also skips the
           # default-branch lookup that timed out.

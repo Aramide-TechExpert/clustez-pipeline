@@ -23,7 +23,33 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  # Cron slots are restart-insurance only: while the self-chain is alive (a
+  # run is in progress, i.e. a chainer is sleeping), a cron-started run does
+  # nothing. Before this, every cron slot GitHub delivered was an extra full
+  # run on top of the chain and reset its timer (2027-01-02, egress limit).
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.g.outputs.go }}
+    steps:
+      - id: g
+        env:
+          GH_TOKEN: ${{ secrets.CLUSTER_TOKEN }}
+        run: |
+          go=true
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            live=$(gh api "repos/${{ github.repository }}/actions/workflows/pipeline.yml/runs?status=in_progress&per_page=10" \
+              --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length' 2>/dev/null || echo 0)
+            [ "$live" != "0" ] && go=false
+          fi
+          echo "chain alive check: go=$go"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
   refresh:
+    needs: gate
+    # Fail open: a broken gate (empty output) still runs the pipeline.
+    if: ${{ always() && needs.gate.outputs.go != 'false' }}
     # Job-level (not workflow-level) so the `chain` job below survives when a
     # newer run supersedes this one's refresh.
     concurrency:
@@ -219,13 +245,13 @@ jobs:
   # near-continuous chaining was ~4.3 GB/mo of Supabase egress by itself.
   chain:
     needs: refresh
-    if: ${{ always() && needs.refresh.result != 'cancelled' }}
+    if: ${{ always() && needs.refresh.result != 'cancelled' && needs.refresh.result != 'skipped' }}
     runs-on: ubuntu-latest
-    # Longer than the longest allowed gap (CHAIN_GAP_SECONDS, capped at 3 h)
+    # Longer than the longest allowed gap (CHAIN_GAP_SECONDS, capped at 4 h)
     # + ~2.5 min of dispatch retries, so the chainer is never killed
     # mid-dispatch (a killed chainer strands the chain on the unreliable cron
     # and stops the news).
-    timeout-minutes: 190
+    timeout-minutes: 250
     # Only one live chainer: a newer run's chainer replaces a sleeping one.
     concurrency:
       group: pipeline-chain
@@ -245,7 +271,7 @@ jobs:
           # chaining (cron slots restart once a fix lands), raise the alarm.
           # If the guard query itself fails, keep chaining (fail open).
           if [ "${{ needs.refresh.result }}" = "failure" ]; then
-            prev=$(gh api "repos/${{ github.repository }}/actions/workflows/pipeline.yml/runs?status=completed&per_page=2" \
+            prev=$(gh api "repos/${{ github.repository }}/actions/workflows/pipeline.yml/runs?status=completed&event=workflow_dispatch&per_page=2" \
               --jq '[.workflow_runs[].conclusion] | map(select(. == "failure")) | length' 2>/dev/null || echo 0)
             if [ "$prev" = "2" ]; then
               echo "3 consecutive failures — halting chain (cron remains as restart insurance)."
@@ -265,12 +291,12 @@ jobs:
           # few minutes at most, so a ~10-min floor costs little freshness
           # (breaking pushes still ride each run, within ~10 min of ingest).
           # Gap is the repo variable CHAIN_GAP_SECONDS (default 600 = 10 min,
-          # capped at 3 h). Raise it to save Supabase egress when the monthly
+          # capped at 4 h). Raise it to save Supabase egress when the monthly
           # allowance runs low (2026-12-30: 4.77/5 GB with 5 days to the reset):
           #   gh variable set CHAIN_GAP_SECONDS --body 7200 -R <this repo>
           gap="${{ vars.CHAIN_GAP_SECONDS }}"
           case "$gap" in ''|*[!0-9]*) gap=600 ;; esac
-          [ "$gap" -gt 10800 ] && gap=10800
+          [ "$gap" -gt 14400 ] && gap=14400
           echo "sleeping $gap s before the next run"
           sleep "$gap"
           # Retry the dispatch: a single GitHub API i/o timeout broke the
